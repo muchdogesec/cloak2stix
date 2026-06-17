@@ -1,0 +1,249 @@
+import json
+import logging
+import os
+from pathlib import Path
+import uuid
+
+from git import Repo
+from stix2 import AttackPattern, Bundle, Relationship
+from stix2extensions import Procedure
+
+from cloak2stix.utils import clone_or_update_repo, load_object_from_url
+
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
+)
+logger = logging.getLogger(__name__)
+
+NAMESPACE = uuid.UUID("31afb25e-8f2c-58ea-9727-587c2e76c665")
+OBJECT_MARKING_REFS = [
+    "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
+    "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665",
+]
+CREATED_BY_REF = "identity--31afb25e-8f2c-58ea-9727-587c2e76c665"
+REPO_URL = "https://github.com/Mickinthemiddle/CLOAK"
+
+from cloak2stix.crawler import Entry, read_commits
+
+
+def fetch_repo(link):
+    return "CLOAK"
+
+
+def make_tactic(tactic: dict, entries):
+    entry = entries[tactic["true_id"]]
+    return dict(
+        id="x-mitre-tactic--" + str(uuid.uuid5(namespace=NAMESPACE, name=entry.id)),
+        type="x-mitre-tactic",
+        spec_version="2.1",
+        name=tactic["name"],
+        description=tactic["description"],
+        x_mitre_shortname=f'{tactic['name'].lower().replace(" ", "-")}',
+        created=entry.created,
+        modified=entry.modified,
+        external_references=[
+            dict(
+                source_name="CLOAK",
+                external_id=entry.id,
+            )
+        ],
+        object_marking_refs=OBJECT_MARKING_REFS,
+        created_by_ref=CREATED_BY_REF,
+    )
+
+
+def make_procedure(procedure, entry: Entry, technique_obj: AttackPattern):
+    external_refs = [
+        dict(
+            source_name="CLOAK",
+            external_id=entry.id,
+        )
+    ]
+    if procedure["type"]:
+        external_refs.append(
+            dict(source_name="procedure_type", description=procedure["type"])
+        )
+
+    procedure_obj = Procedure(
+        id="procedure--" + str(uuid.uuid5(namespace=NAMESPACE, name=entry.id)),
+        name=procedure["name"],
+        description=procedure["description"],
+        created=entry.created,
+        modified=entry.modified,
+        external_references=external_refs,
+        object_marking_refs=OBJECT_MARKING_REFS,
+        created_by_ref=CREATED_BY_REF,
+    )
+    rel = make_relationship(
+        source_ref=technique_obj.id,
+        target_ref=procedure_obj.id,
+        relationship_type="uses",
+        created=technique_obj.created,
+        modified=technique_obj.modified,
+        external_references=technique_obj.external_references[:1]
+        + procedure_obj.external_references[:1],
+        description=f"{technique_obj.name} uses {procedure_obj.name}",
+    )
+    return procedure_obj, rel
+
+
+def crawl_techniques(techniques, tactic_obj, entries, parent_technique=None):
+    objects = []
+    for technique in techniques:
+        technique_obj, *other_objects = make_technique(
+            technique,
+            entries,
+            tactic_obj["x_mitre_shortname"],
+            parent_technique=parent_technique,
+        )
+        objects.append(technique_obj)
+        objects.extend(other_objects)
+        subtech_objects = crawl_techniques(
+            technique.get("subtechniques", []),
+            tactic_obj,
+            entries,
+            parent_technique=technique_obj,
+        )
+        objects.extend(subtech_objects)
+    return objects
+
+
+def make_relationship(
+    source_ref,
+    target_ref,
+    relationship_type,
+    created=None,
+    modified=None,
+    external_references=None,
+    description=None,
+):
+    """Helper function to create a relationship object"""
+    relationship_id = str(
+        uuid.uuid5(name=f"{source_ref}+{target_ref}", namespace=NAMESPACE)
+    )
+
+    relationship = Relationship(
+        type="relationship",
+        id="relationship--" + relationship_id,
+        created_by_ref=CREATED_BY_REF,
+        created=created,
+        modified=modified or created,
+        relationship_type=relationship_type,
+        source_ref=source_ref,
+        target_ref=target_ref,
+        object_marking_refs=OBJECT_MARKING_REFS,
+        external_references=external_references,
+        description=description,
+    )
+    return relationship
+
+
+def make_technique(
+    technique: dict,
+    entries: dict[str, Entry],
+    tactic_short_name: str,
+    parent_technique: AttackPattern = None,
+):
+    entry = entries[technique["true_id"]]
+    kill_chain_phases = [
+        {
+            "phase_name": tactic_short_name,
+            "kill_chain_name": "cloak",
+        }
+    ]
+    objects = []
+    external_refs = [
+        dict(
+            source_name="CLOAK",
+            external_id=entry.id,
+        )
+    ]
+    if technique["type"]:
+        external_refs.append(
+            dict(source_name="technique_type", description=technique["type"])
+        )
+
+    technique_obj = AttackPattern(
+        id="attack-pattern--" + str(uuid.uuid5(namespace=NAMESPACE, name=entry.id)),
+        name=technique["name"],
+        description=technique["description"],
+        external_references=external_refs,
+        object_marking_refs=OBJECT_MARKING_REFS,
+        created_by_ref=CREATED_BY_REF,
+        kill_chain_phases=kill_chain_phases,
+        custom_properties={
+            "x_mitre_version": "2.1",
+            "x_mitre_is_subtechnique": bool(parent_technique),
+        },
+        created=entry.created,
+        modified=entry.modified,
+    )
+    objects.append(technique_obj)
+    if parent_technique:
+        rel = make_relationship(
+            source_ref=technique_obj.id,
+            target_ref=parent_technique.id,
+            relationship_type="subtechnique-of",
+            created=technique_obj.created,
+            modified=technique_obj.modified,
+            external_references=technique_obj.external_references[:1]
+            + parent_technique.external_references[:1],
+            description=f"{technique_obj.name} is a subtechnique of {parent_technique.name}",
+        )
+        objects.append(rel)
+    for procedure in technique["procedures"]:
+        procedure_obj, rel = make_procedure(
+            procedure, entries[procedure["true_id"]], technique_obj
+        )
+        objects.append(procedure_obj)
+        objects.append(rel)
+    return objects
+
+
+def fetch_external_objects():
+    urls = [
+        "https://raw.github.com/muchdogesec/stix4doge/main/objects/identity/dogesec.json",
+        "https://raw.github.com/muchdogesec/stix4doge/main/objects/marking-definition/cloak2stix.json",
+        "https://raw.github.com/muchdogesec/stix4doge/main/objects/identity/cloak2stix.json",
+    ]
+    objects = [load_object_from_url(url) for url in urls]
+    return objects
+
+
+def crawl_tactics(full_data: dict, entries):
+    objects = []
+    for tactic in full_data["tactics"]:
+        tactic_obj = make_tactic(tactic, entries)
+        objects.append(tactic_obj)
+        more_objects = crawl_techniques(tactic["techniques"], tactic_obj, entries)
+        objects.extend(more_objects)
+    logger.info("created %d objects", len(objects))
+    return objects
+
+
+def save_as_bundle(save_dir, external_objects, objects, version, commit_id):
+    data = external_objects + objects
+    bundle_id = "bundle--" + str(uuid.uuid5(NAMESPACE, commit_id))
+    bundle_of_all_objects = Bundle(id=bundle_id, objects=data, allow_custom=True)
+
+    # Create folder to store data
+    os.makedirs(save_dir, exist_ok=True)
+
+    stix_bundle_file = f"{save_dir}/cloak-bundle-v{version}.json"
+
+    logger.info("writing output to: %s", str(stix_bundle_file))
+    with open(stix_bundle_file, "w") as f:
+        f.write(json.dumps(json.loads(bundle_of_all_objects.serialize()), indent=4))
+    return stix_bundle_file
+
+
+def main():
+    output_dir = Path("outputs")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    external_objects = fetch_external_objects()
+    repo = clone_or_update_repo(output_dir / "cloak", REPO_URL)
+    entries, full_data, last_commit_id, version = read_commits(repo)
+    objects = crawl_tactics(full_data, entries)
+    save_as_bundle(
+        output_dir / "bundle", external_objects, objects, version, last_commit_id
+    )
