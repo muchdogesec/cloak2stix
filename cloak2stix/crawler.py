@@ -65,6 +65,8 @@ def read_commits(repo: Repo, file_path="concealment-data.json"):
     last_commit_time = None
     first_commit_time = datetime.fromtimestamp(commits[0].committed_date, UTC)
 
+    prev_ids = set()
+
     for idx, commit in enumerate(commits, 1):
         logger.info(f"Processing commit {commit.hexsha} ({idx} of {len(commits)} commits)...")
 
@@ -75,6 +77,7 @@ def read_commits(repo: Repo, file_path="concealment-data.json"):
         change_count = 0
         new_additions = 0
         total = 0
+        current_ids = set()
         for id, hash in crawl_object(full_data):
             total += 1
             entry: Entry = seen_objects.setdefault(id, Entry(id=id, last_hash='', created=last_commit_time, modified=last_commit_time, commit_ids=[]))
@@ -86,8 +89,13 @@ def read_commits(repo: Repo, file_path="concealment-data.json"):
                 entry.modified = last_commit_time
                 entry.last_hash = hash
             entry.commit_ids.append(commit.hexsha[:8])
+            current_ids.add(id)
+
         last_commit_id = commit.hexsha
-        logger.info(f"Processed commit {commit.hexsha} (found %d new, %d changes, %d total).", new_additions, change_count, total)
+        removed = len(prev_ids) - len(current_ids.intersection(prev_ids))
+        logger.info(f"Processed commit {commit.hexsha} (found %d new, %d changes, %d removed, %d total).", new_additions, change_count, removed, total)
+        prev_ids = current_ids
+
         
     return seen_objects, full_data, last_commit_id, first_commit_time, last_commit_time
 
