@@ -62,7 +62,8 @@ def read_commits(repo: Repo, file_path="concealment-data.json"):
 
     seen_objects = {}
     last_commit_id = None
-    commit_time = None
+    last_commit_time = None
+    first_commit_time = datetime.fromtimestamp(commits[0].committed_date, UTC)
 
     for idx, commit in enumerate(commits, 1):
         logger.info(f"Processing commit {commit.hexsha} ({idx} of {len(commits)} commits)...")
@@ -70,25 +71,25 @@ def read_commits(repo: Repo, file_path="concealment-data.json"):
         blob = commit.tree / file_path
         content = blob.data_stream.read().decode("utf-8", errors="ignore")
         full_data = json.loads(content)
-        commit_time = datetime.fromtimestamp(commit.committed_date, UTC)
+        last_commit_time = datetime.fromtimestamp(commit.committed_date, UTC)
         change_count = 0
         new_additions = 0
         total = 0
         for id, hash in crawl_object(full_data):
             total += 1
-            entry: Entry = seen_objects.setdefault(id, Entry(id=id, last_hash='', created=commit_time, modified=commit_time, commit_ids=[]))
+            entry: Entry = seen_objects.setdefault(id, Entry(id=id, last_hash='', created=last_commit_time, modified=last_commit_time, commit_ids=[]))
             if entry.last_hash != hash:
                 if entry.last_hash == '':
                     new_additions += 1
                 else:
                     change_count += 1
-                entry.modified = commit_time
+                entry.modified = last_commit_time
                 entry.last_hash = hash
             entry.commit_ids.append(commit.hexsha[:8])
         last_commit_id = commit.hexsha
         logger.info(f"Processed commit {commit.hexsha} (found %d new, %d changes, %d total).", new_additions, change_count, total)
         
-    return seen_objects, full_data, last_commit_id, f"{commit_time:%y.%m.%d}"
+    return seen_objects, full_data, last_commit_id, first_commit_time, last_commit_time
 
 def make_id(id, type):
     if isinstance(id, str):
@@ -96,11 +97,3 @@ def make_id(id, type):
     MAPPING = {'techniques': "CL-TE", 'tactics': "CL-TA", 'procedures': "CL-P", 'subtechniques': "CL-ST"}
     return f"{MAPPING[type]}{id:03d}"
 
-
-if __name__ == '__main__':
-    # from pathlib import Path
-    # object = json.loads(Path('docs/concealment-data.json').read_text())
-    # values = crawl_object(object)
-    # print(values)
-    # print(len(values))
-    pass

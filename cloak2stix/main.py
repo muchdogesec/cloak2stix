@@ -5,7 +5,7 @@ from pathlib import Path
 import uuid
 
 from git import Repo
-from stix2 import AttackPattern, Bundle, Relationship
+from stix2 import AttackPattern, Bundle, Relationship, Tool
 from stix2extensions import Procedure
 
 from cloak2stix.utils import clone_or_update_repo, load_object_from_url
@@ -16,6 +16,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 NAMESPACE = uuid.UUID("31afb25e-8f2c-58ea-9727-587c2e76c665")
+X_MITRE_DOMAINS = ["CLOAK"]
 OBJECT_MARKING_REFS = [
     "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
     "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665",
@@ -38,7 +39,7 @@ def make_tactic(tactic: dict, entries):
         spec_version="2.1",
         name=tactic["name"],
         description=tactic["description"],
-        x_mitre_shortname=f'{tactic['name'].lower().replace(" ", "-")}',
+        x_mitre_shortname=tactic["name"].lower().replace(" ", "-"),
         created=entry.created,
         modified=entry.modified,
         external_references=[
@@ -49,6 +50,7 @@ def make_tactic(tactic: dict, entries):
         ],
         object_marking_refs=OBJECT_MARKING_REFS,
         created_by_ref=CREATED_BY_REF,
+        x_mitre_domains=X_MITRE_DOMAINS,
     )
 
 
@@ -59,10 +61,10 @@ def make_procedure(procedure, entry: Entry, technique_obj: AttackPattern):
             external_id=entry.id,
         )
     ]
+    more_custom = {}
     if procedure["type"]:
-        external_refs.append(
-            dict(source_name="procedure_type", description=procedure["type"])
-        )
+        more_custom.update(x_cloak_type=procedure["type"])
+    more_custom.update(x_mitre_domains=X_MITRE_DOMAINS)
 
     procedure_obj = Procedure(
         id="procedure--" + str(uuid.uuid5(namespace=NAMESPACE, name=entry.id)),
@@ -73,6 +75,7 @@ def make_procedure(procedure, entry: Entry, technique_obj: AttackPattern):
         external_references=external_refs,
         object_marking_refs=OBJECT_MARKING_REFS,
         created_by_ref=CREATED_BY_REF,
+        custom_properties=more_custom,
     )
     rel = make_relationship(
         source_ref=technique_obj.id,
@@ -158,10 +161,10 @@ def make_technique(
             external_id=entry.id,
         )
     ]
+    more_custom = {}
     if technique["type"]:
-        external_refs.append(
-            dict(source_name="technique_type", description=technique["type"])
-        )
+        more_custom.update(x_cloak_type=technique["type"])
+    more_custom.update(x_mitre_domains=X_MITRE_DOMAINS)
 
     technique_obj = AttackPattern(
         id="attack-pattern--" + str(uuid.uuid5(namespace=NAMESPACE, name=entry.id)),
@@ -174,6 +177,7 @@ def make_technique(
         custom_properties={
             "x_mitre_version": "2.1",
             "x_mitre_is_subtechnique": bool(parent_technique),
+            **more_custom
         },
         created=entry.created,
         modified=entry.modified,
@@ -212,13 +216,39 @@ def fetch_external_objects():
 
 def crawl_tactics(full_data: dict, entries):
     objects = []
+    tactic_refs = []
     for tactic in full_data["tactics"]:
         tactic_obj = make_tactic(tactic, entries)
         objects.append(tactic_obj)
+        tactic_refs.append(tactic_obj["id"])
         more_objects = crawl_techniques(tactic["techniques"], tactic_obj, entries)
         objects.extend(more_objects)
     logger.info("created %d objects", len(objects))
-    return objects
+    return tactic_refs, objects
+
+
+def make_matrix(tactic_refs, created_time, modified_time):
+    matrix_id = "x-mitre-matrix--" + str(uuid.uuid5(NAMESPACE, "CLOAK-matrix"))
+    return dict(
+        id=matrix_id,
+        type="x-mitre-matrix",
+        spec_version="2.1",
+        name="CLOAK",
+        description="Concealment Layers for Online Anonymity and Knowledge",
+        created=created_time,
+        modified=modified_time,
+        created_by_ref=CREATED_BY_REF,
+        object_marking_refs=OBJECT_MARKING_REFS,
+        tactic_refs=tactic_refs,
+        external_references=[
+            dict(
+                source_name="CLOAK",
+                external_id="CLOAK",
+                url="https://opsectechniques.com/#matrix",
+            )
+        ],
+        x_mitre_domains=X_MITRE_DOMAINS,
+    )
 
 
 def save_as_bundle(save_dir, external_objects, objects, version, commit_id):
@@ -242,8 +272,13 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     external_objects = fetch_external_objects()
     repo = clone_or_update_repo(output_dir / "cloak", REPO_URL)
-    entries, full_data, last_commit_id, version = read_commits(repo)
-    objects = crawl_tactics(full_data, entries)
+    entries, full_data, last_commit_id, first_commit_time, last_commit_time = read_commits(repo)
+    tactic_refs, objects = crawl_tactics(full_data, entries)
+    matrix = make_matrix(tactic_refs, first_commit_time, last_commit_time)
     save_as_bundle(
-        output_dir / "bundle", external_objects, objects, version, last_commit_id
+        output_dir / "bundle",
+        external_objects,
+        [matrix] + objects,
+        f"{last_commit_time:%y.%m.%d}",
+        last_commit_id,
     )
