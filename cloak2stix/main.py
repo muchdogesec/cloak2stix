@@ -16,7 +16,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 NAMESPACE = uuid.UUID("31afb25e-8f2c-58ea-9727-587c2e76c665")
-X_MITRE_DOMAINS = ["CLOAK"]
+X_MITRE_DOMAINS = ["cloak"]
 OBJECT_MARKING_REFS = [
     "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
     "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665",
@@ -25,10 +25,6 @@ CREATED_BY_REF = "identity--31afb25e-8f2c-58ea-9727-587c2e76c665"
 REPO_URL = "https://github.com/Mickinthemiddle/CLOAK"
 
 from cloak2stix.crawler import Entry, read_commits
-
-
-def fetch_repo(link):
-    return "CLOAK"
 
 
 def make_tactic(tactic: dict, entries):
@@ -44,8 +40,9 @@ def make_tactic(tactic: dict, entries):
         modified=entry.modified,
         external_references=[
             dict(
-                source_name="CLOAK",
+                source_name="cloak",
                 external_id=entry.id,
+                url=make_url_from_id(entry.id, "tactic"),
             )
         ],
         object_marking_refs=OBJECT_MARKING_REFS,
@@ -53,11 +50,19 @@ def make_tactic(tactic: dict, entries):
         x_mitre_domains=X_MITRE_DOMAINS,
     )
 
+def make_url_from_id(id, type):
+    match type:
+        case "tactic":
+            return f"https://opsectechniques.com/#tactic/{id[2:]}"
+        case "subtechnique" | "technique":
+            return f"https://opsectechniques.com/#technique/{id}"
+        case "procedure":
+            return f"https://opsectechniques.com/#matrix"
 
 def make_procedure(procedure, entry: Entry, technique_obj: AttackPattern):
     external_refs = [
         dict(
-            source_name="CLOAK",
+            source_name="cloak",
             external_id=entry.id,
         )
     ]
@@ -157,8 +162,9 @@ def make_technique(
     objects = []
     external_refs = [
         dict(
-            source_name="CLOAK",
+            source_name="cloak",
             external_id=entry.id,
+            url=make_url_from_id(entry.id, "technique"),
         )
     ]
     more_custom = {}
@@ -177,7 +183,7 @@ def make_technique(
         custom_properties={
             "x_mitre_version": "2.1",
             "x_mitre_is_subtechnique": bool(parent_technique),
-            **more_custom
+            **more_custom,
         },
         created=entry.created,
         modified=entry.modified,
@@ -242,7 +248,7 @@ def make_matrix(tactic_refs, created_time, modified_time):
         tactic_refs=tactic_refs,
         external_references=[
             dict(
-                source_name="CLOAK",
+                source_name="cloak",
                 external_id="CLOAK",
                 url="https://opsectechniques.com/#matrix",
             )
@@ -272,7 +278,9 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     external_objects = fetch_external_objects()
     repo = clone_or_update_repo(output_dir / "cloak", REPO_URL)
-    entries, full_data, last_commit_id, first_commit_time, last_commit_time = read_commits(repo)
+    entries, full_data, last_commit_id, first_commit_time, last_commit_time = (
+        read_commits(repo)
+    )
     tactic_refs, objects = crawl_tactics(full_data, entries)
     matrix = make_matrix(tactic_refs, first_commit_time, last_commit_time)
     save_as_bundle(

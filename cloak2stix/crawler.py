@@ -1,6 +1,3 @@
-
-
-
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
@@ -10,29 +7,36 @@ from git import Repo
 
 logger = logging.getLogger(__name__)
 
+
 def make_hash_from_dict(dct: dict):
-    canonical = json.dumps(dct, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    canonical = json.dumps(
+        dct, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-def crawl_object(object, parent_key=None) -> list[tuple[str, str]]:
+
+def crawl_object(object, parent_key=None, parent_id="") -> list[tuple[str, str]]:
     retval = []
+    if isinstance(object, dict) and "id" in object:
+        hash_dict = {}
+        for k in ["id", "type", "name", "description"]:
+            if k in object:
+                hash_dict[k] = object[k]
+        parent_id = make_id(object["id"], parent_key, parent_id)
+        object.update(true_id=parent_id, parent_key=parent_key)
+        retval.append((object["true_id"], make_hash_from_dict(hash_dict)))
     if isinstance(object, dict):
+
         for k, v in object.items():
-            retval.extend(crawl_object(v, parent_key=k))
+            retval.extend(crawl_object(v, parent_key=k, parent_id=parent_id))
     elif isinstance(object, list):
         for v in object:
-            retval.extend(crawl_object(v, parent_key=parent_key))
+            retval.extend(crawl_object(v, parent_key=parent_key, parent_id=parent_id))
         return retval
     else:
         return retval
-    hash_dict = {}
-    if parent_key:
-        for k in ['id', 'type', 'name', 'description']:
-            if k in object:
-                hash_dict[k] = object[k]
-        object.update(true_id=make_id(object['id'], parent_key), parent_key=parent_key)
-        retval.append((object['true_id'], make_hash_from_dict(hash_dict)))
     return retval
+
 
 @dataclass
 class Entry:
@@ -41,6 +45,7 @@ class Entry:
     created: datetime
     modified: datetime
     commit_ids: list[str]
+
 
 def read_commits(repo: Repo, file_path="concealment-data.json"):
     """
@@ -68,7 +73,9 @@ def read_commits(repo: Repo, file_path="concealment-data.json"):
     prev_ids = set()
 
     for idx, commit in enumerate(commits, 1):
-        logger.info(f"Processing commit {commit.hexsha} ({idx} of {len(commits)} commits)...")
+        logger.info(
+            f"Processing commit {commit.hexsha} ({idx} of {len(commits)} commits)..."
+        )
 
         blob = commit.tree / file_path
         content = blob.data_stream.read().decode("utf-8", errors="ignore")
@@ -80,9 +87,18 @@ def read_commits(repo: Repo, file_path="concealment-data.json"):
         current_ids = set()
         for id, hash in crawl_object(full_data):
             total += 1
-            entry: Entry = seen_objects.setdefault(id, Entry(id=id, last_hash='', created=last_commit_time, modified=last_commit_time, commit_ids=[]))
+            entry: Entry = seen_objects.setdefault(
+                id,
+                Entry(
+                    id=id,
+                    last_hash="",
+                    created=last_commit_time,
+                    modified=last_commit_time,
+                    commit_ids=[],
+                ),
+            )
             if entry.last_hash != hash:
-                if entry.last_hash == '':
+                if entry.last_hash == "":
                     new_additions += 1
                 else:
                     change_count += 1
@@ -93,15 +109,26 @@ def read_commits(repo: Repo, file_path="concealment-data.json"):
 
         last_commit_id = commit.hexsha
         removed = len(prev_ids) - len(current_ids.intersection(prev_ids))
-        logger.info(f"Processed commit {commit.hexsha} (found %d new, %d changes, %d removed, %d total).", new_additions, change_count, removed, total)
+        logger.info(
+            f"Processed commit {commit.hexsha} (found %d new, %d changes, %d removed, %d total).",
+            new_additions,
+            change_count,
+            removed,
+            total,
+        )
         prev_ids = current_ids
 
-        
     return seen_objects, full_data, last_commit_id, first_commit_time, last_commit_time
 
-def make_id(id, type):
+
+def make_id(id, type, parent_id):
     if isinstance(id, str):
         return id
-    MAPPING = {'techniques': "CL-TE", 'tactics': "CL-TA", 'procedures': "CL-P", 'subtechniques': "CL-ST"}
-    return f"{MAPPING[type]}{id:03d}"
 
+    MAPPING = {
+        "techniques": "te",
+        "tactics": "ta",
+        "procedures": "p",
+        "subtechniques": "st",
+    }
+    return f"{parent_id}-{MAPPING[type]}{id}".strip("-")
