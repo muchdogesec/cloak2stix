@@ -1,4 +1,9 @@
-cloak2stix/__pycache__/
+__pycache__/
+*.pyc
 .DS_Store
-cloak2stix-venv
+cloak2stix-venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 output/
+outputs/
