@@ -8,6 +8,21 @@ The repository currently contains a fixed-path exporter that clones the upstream
 
 The current exporter imports successfully and builds the bundle path described below.
 
+## Setup
+
+Install the required dependencies using:
+
+```shell
+# clone the latest code
+git clone https://github.com/muchdogesec/cloak2stix
+cd cloak2stix
+# create a venv
+python3 -m venv cloak2stix-venv
+source cloak2stix-venv/bin/activate
+# install requirements
+pip3 install -r requirements.txt
+```
+
 ## Entry Point
 
 The runtime entrypoint is `run_cloak2stix.py`.
