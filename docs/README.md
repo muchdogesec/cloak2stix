@@ -1,51 +1,55 @@
-# cloak2stix Specification
+# cloak2stix
 
-## Current Status
+This document describes the exporter as it exists in this repository today. It is the canonical documentation for the current implementation.
 
-This document describes the code as it exists today. It does not describe a planned architecture.
+`cloak2stix` clones the upstream [CLOAK](https://github.com/Mickinthemiddle/CLOAK) repository, walks the git history of `concealment-data.json`, and emits a single STIX 2.1 bundle.
 
-The repository currently contains a fixed-path exporter that clones the upstream CLOAK repository, walks `concealment-data.json` through git history, and writes one STIX bundle.
+## Scope
 
-The current exporter imports successfully and builds the bundle path described below.
+The current implementation is a fixed-path exporter:
+
+- one upstream source repository
+- one input file: `concealment-data.json`
+- one runtime entrypoint: `run_cloak2stix.py`
+- one output bundle written under `outputs/bundle/`
+
+There is no CLI parser, no flags, and no alternate export profile.
 
 ## Setup
 
-Install the required dependencies using:
-
 ```shell
-# clone the latest code
 git clone https://github.com/muchdogesec/cloak2stix
 cd cloak2stix
-# create a venv
 python3 -m venv cloak2stix-venv
 source cloak2stix-venv/bin/activate
-# install requirements
 pip3 install -r requirements.txt
 ```
 
-## Entry Point
+## Run
 
-The runtime entrypoint is `run_cloak2stix.py`.
+```shell
+python run_cloak2stix.py
+```
 
-That file simply imports `main()` from `cloak2stix.main` and calls it.
-
-There is no CLI parser, no subcommands, and no runtime flags.
+`run_cloak2stix.py` only imports `main()` from `cloak2stix.main` and executes it.
 
 ## Runtime Flow
 
-When `main()` runs, it follows this sequence:
+When `main()` runs, it performs this sequence:
 
 1. Create `outputs/` in the current working directory.
-2. Load three fixed support objects from raw GitHub URLs.
+2. Download two fixed support objects from raw GitHub URLs.
 3. Clone or update the upstream CLOAK repository into `outputs/cloak`.
-4. Read the git history for `concealment-data.json`.
-5. Traverse the current CLOAK JSON document and build STIX objects.
-6. Build a matrix object containing all tactic refs.
-7. Serialize everything into one bundle at `outputs/bundle/cloak-bundle-v<version>.json`.
+4. Read every commit that touched `concealment-data.json`, oldest to newest.
+5. Traverse the JSON objects found in each historical revision.
+6. Track when each source object first appeared and when its content last changed.
+7. Build STIX objects for tactics, techniques, sub-techniques, tools, and relationships.
+8. Build one matrix object containing all tactic refs.
+9. Write one STIX bundle to `outputs/bundle/cloak-bundle-v<yy.mm.dd>.json`.
 
-The version suffix comes from the commit date of the last processed commit, formatted as `yy.mm.dd`.
+The filename version suffix comes from the date of the last processed CLOAK commit.
 
-## Input Handling
+## Inputs
 
 ### Upstream repository
 
@@ -53,68 +57,22 @@ The source repository is hard-coded:
 
 - `https://github.com/Mickinthemiddle/CLOAK`
 
-`clone_or_update_repo()` behaves as follows:
-
-- if the target path already exists, it opens the existing repo and runs `origin.pull()`
-- otherwise it clones the repository into that path
-- it logs the resulting HEAD commit hash
+If `outputs/cloak` already exists, `clone_or_update_repo()` opens it and runs `origin.pull()`. Otherwise it clones the repository into that path.
 
 ### Support objects
 
-`fetch_external_objects()` always downloads the same three JSON objects:
+`fetch_external_objects()` downloads these fixed objects:
 
 - `https://raw.github.com/muchdogesec/stix4doge/main/objects/identity/dogesec.json`
 - `https://raw.github.com/muchdogesec/stix4doge/main/objects/marking-definition/cloak2stix.json`
-- `https://raw.github.com/muchdogesec/stix4doge/main/objects/identity/cloak2stix.json`
 
-These objects are prepended to the generated CLOAK content before the bundle is written.
-Every fetched and generated object gets `x_mitre_domains = ["CLOAK"]`.
+These are included in the final bundle ahead of generated CLOAK content.
 
-## History Analysis
+## History And Provenance
 
-`read_commits(repo, file_path="concealment-data.json")` is the core data-loading function.
+`read_commits()` is the core history loader. It iterates over every commit affecting `concealment-data.json` and parses the file content at each revision.
 
-It:
-
-- iterates over every commit that touches `concealment-data.json`
-- processes commits from oldest to newest
-- loads the JSON from each commit tree
-- walks the JSON structure with `crawl_object()`
-- tracks when each object first appears and when its hash changes
-- records a short commit hash for every commit in which an object appears
-- returns the object map, the latest parsed JSON, the last commit hash, and a version string
-
-### Object traversal
-
-`crawl_object(object, parent_key=None)` recursively walks dictionaries and lists.
-
-For each dictionary encountered under a parent key, it:
-
-- computes a canonical SHA-256 hash from `id`, `type`, `name`, and `description`
-- adds `true_id`
-- adds `parent_key`
-- returns a `(true_id, hash)` tuple
-
-The traversal mutates the parsed JSON objects in place.
-
-### ID normalization
-
-`make_id(id, type)` leaves string IDs unchanged.
-
-For numeric IDs it uses fixed prefixes based on the parent collection name:
-
-- `techniques` -> `CL-TE`
-- `tactics` -> `CL-TA`
-- `procedures` -> `CL-P`
-- `subtechniques` -> `CL-ST`
-
-The numeric portion is zero-padded to three digits.
-
-## STIX Construction
-
-### `Entry`
-
-`Entry` stores:
+Each discovered source object is tracked in an `Entry` containing:
 
 - `id`
 - `last_hash`
@@ -122,122 +80,463 @@ The numeric portion is zero-padded to three digits.
 - `modified`
 - `commit_ids`
 
-`created` is set when an object is first seen.
-`modified` is updated whenever the object content hash changes.
+`created` is the timestamp of the first commit where the object appears. `modified` is updated whenever the tracked object hash changes. `commit_ids` stores the short hashes of every commit in which the object appears.
+
+### Object traversal
+
+`crawl_object()` recursively walks dictionaries and lists. For each dictionary that contains an `id`, it:
+
+- extracts `id`, `type`, `name`, and `description` for hashing
+- computes a canonical SHA-256 hash from those fields
+- adds `true_id`
+- adds `parent_key`
+
+The traversal mutates the parsed CLOAK JSON in place.
+
+### ID normalization
+
+If a source `id` is already a string, it is left unchanged.
+
+If a source `id` is numeric, `make_id()` expands it using the parent collection name:
+
+- `tactics` -> `ta`
+- `techniques` -> `te`
+- `subtechniques` -> `st`
+- `procedures` -> `p`
+
+IDs are hierarchical, so nested objects inherit the parent path. For example, a sub-technique ID becomes a string like `ta7-te62-st39`.
+
+### STIX ID generation
+
+Generated STIX object IDs are deterministic UUIDv5 values using the fixed namespace:
+
+- `31afb25e-8f2c-58ea-9727-587c2e76c665`
+
+The exporter combines a STIX type prefix with `uuid.uuid5()` over a stable source value:
+
+- tactics: `x-mitre-tactic--` + UUIDv5 of the tactic `Entry.id`
+- techniques: `attack-pattern--` + UUIDv5 of the technique `Entry.id`
+- sub-techniques: `attack-pattern--` + UUIDv5 of the sub-technique `Entry.id`
+- tools: `tool--` + UUIDv5 of the procedure `Entry.id`
+- matrix: `x-mitre-matrix--` + UUIDv5 of the fixed string `CLOAK-matrix`
+- relationships: `relationship--` + UUIDv5 of the string `<source_ref>+<target_ref>`
+- bundle: `bundle--` + UUIDv5 of the last processed git commit hash
+
+Examples of the stable source values used as UUIDv5 names:
+
+- tactic: `ta3`
+- technique: `ta3-te9`
+- sub-technique: `ta3-te9-st374`
+- tool: `TTP-724`
+
+Because the namespace and input names are fixed, the same CLOAK source object always generates the same STIX ID across runs.
+
+## STIX Modelling
+
+The exporter emits one bundle containing support objects plus generated CLOAK content.
+
+### Common generated fields
+
+Generated objects use these shared values:
+
+- `spec_version = "2.1"`
+- `created_by_ref = "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5"`
+- `object_marking_refs`
+  - `marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487`
+  - `marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665`
+- `x_mitre_domains = ["cloak"]`
+
+Generated IDs are deterministic UUIDv5 values using the namespace `31afb25e-8f2c-58ea-9727-587c2e76c665`.
 
 ### Tactics
 
-`make_tactic(tactic, entries)` builds a custom `x-mitre-tactic` dictionary.
+Each CLOAK tactic is emitted as a custom `x-mitre-tactic` object.
 
-The function uses:
+Properties set by `make_tactic()`:
 
-- the source tactic `name` and `description`
-- a deterministic UUIDv5 based on the entry ID
-- a CLOAK external reference with the source entry ID
-- fixed `created_by_ref` and `object_marking_refs`
-- `x_mitre_domains = ["CLOAK"]`
+- deterministic `x-mitre-tactic--<uuid>`
+- `name`
+- `description`
+- `x_mitre_shortname`
+- `created`
+- `modified`
+- one CLOAK external reference
+- shared markings and `created_by_ref`
+- `x_mitre_domains = ["cloak"]`
 
-### Techniques
+`x_mitre_shortname` is currently generated by lowercasing the tactic name and replacing spaces with hyphens.
 
-`make_technique(technique, entries, tactic_short_name, parent_technique=None)` builds an `AttackPattern`.
+Tactic URLs are generated as:
 
-It:
+- `https://opsectechniques.com/#tactic/<numeric-id>`
 
-- derives a deterministic `attack-pattern--...` ID from the entry ID
-- sets one `kill_chain_phases` entry whose `phase_name` is the tactic shortname
-- sets `x_mitre_version = "2.1"`
-- sets `x_mitre_is_subtechnique` based on whether `parent_technique` was provided
-- adds a CLOAK external reference
-- adds a second external reference with `source_name = "technique_type"` when the source technique has a `type`
-- creates a `subtechnique-of` relationship when the technique is nested under another technique
-- recurses into any procedures attached to the technique
+### Techniques And Sub-techniques
+
+Each technique and sub-technique is emitted as an `attack-pattern`.
+
+Properties set by `make_technique()`:
+
+- deterministic `attack-pattern--<uuid>`
+- `name`
+- `description`
+- `created`
+- `modified`
+- one CLOAK external reference
+- an optional `cloak-category` external reference when the source object has a `type`
+- one `kill_chain_phases` entry
+- `x_mitre_version = "2.1"`
+- `x_mitre_is_subtechnique`
+- `x_mitre_domains = ["cloak"]`
+
+`kill_chain_phases` is always:
+
+- `kill_chain_name = "cloak"`
+- `phase_name = <parent tactic shortname>`
+
+Techniques and sub-techniques currently use the same URL shape:
+
+- `https://opsectechniques.com/#technique/<normalized-id>`
+
+If a technique is nested under another technique, the exporter also creates a `subtechnique-of` relationship from child to parent.
+Each technique and sub-technique external reference is generated from that object's own normalized CLOAK ID, so the `external_id` and `url` are unique to the relevant object.
 
 ### Procedures
 
-`make_procedure(procedure, entry, technique_obj)` builds a `Procedure` object from `stix2extensions`.
+Procedures are currently emitted as standard STIX `tool` objects.
 
-It:
+Properties set by `make_procedure()`:
 
-- derives a deterministic `procedure--...` ID from the entry ID
-- copies `name`, `description`, `created`, and `modified` from the entry data
-- adds a CLOAK external reference
-- adds a `procedure_type` external reference when the source procedure has a `type`
-- creates a `uses` relationship from the parent technique to the procedure
+- deterministic `tool--<uuid>`
+- `name`
+- `description`
+- `created`
+- `modified`
+- one CLOAK external reference containing the procedure `external_id`
+- an optional `cloak-category` external reference when the source procedure has a `type`
+- `tool_types = ["unknown"]`
+- `x_mitre_domains = ["cloak"]`
+- shared markings and `created_by_ref`
 
-Procedures are modeled as Procedure extension objects, not as `tool` objects.
-They also carry `x_mitre_domains = ["CLOAK"]`.
-
-### Recursion
-
-`crawl_techniques(techniques, tactic_obj, entries, parent_technique=None)`:
-
-- loops through each technique under a tactic
-- builds the technique object
-- appends any generated relationships or procedure objects
-- recurses into nested sub-techniques
-
-The result is a flat list of generated STIX objects.
+Tool external references do not currently include a URL. They only preserve the procedure's own CLOAK `external_id`.
 
 ### Relationships
 
-`make_relationship(...)` creates a standard STIX `Relationship` object.
-
-It:
-
-- derives the relationship ID from the source and target refs using UUIDv5
-- uses the shared fixed `created_by_ref`
-- copies `created` and `modified` when available
-- attaches the shared markings and optional description
-- adds `x_mitre_domains = ["CLOAK"]`
+Relationships are emitted as standard STIX `relationship` objects with deterministic UUIDv5 IDs derived from `source_ref` and `target_ref`.
 
 The current exporter creates:
 
 - `subtechnique-of`
 - `uses`
 
+`uses` relationships point from the parent technique or sub-technique to the generated tool object.
+
 ### Matrix
 
-`make_matrix(tactic_refs, created_time)` builds a custom `x-mitre-matrix` object.
+The exporter emits one `x-mitre-matrix` object via `make_matrix()`.
 
-It:
+Properties:
 
-- uses the `CLOAK` matrix name and description
-- includes every tactic ref in the order they were discovered
-- links to `https://opsectechniques.com/#matrix`
-- carries `x_mitre_domains = ["CLOAK"]`
+- deterministic `x-mitre-matrix--<uuid>`
+- `name = "CLOAK"`
+- `description = "Concealment Layers for Online Anonymity and Knowledge"`
+- `tactic_refs` in the explicit CLOAK site order
+- `created`
+- `modified`
+- one CLOAK external reference to `https://opsectechniques.com/#matrix`
+- shared markings, `created_by_ref`, and `x_mitre_domains`
+
+The matrix `created` timestamp comes from the first commit touching `concealment-data.json`. The matrix `modified` timestamp comes from the last such commit.
+The current enforced tactic order is:
+
+1. `Anonymous browsing`
+2. `Anonymous communication`
+3. `Anonymous cryptocurrency`
+4. `Anonymous hosting`
+5. `Anonymous identity`
+6. `Anonymous transactions`
+7. `Data obfuscation`
+8. `Physical security`
+9. `Plausible deniability`
+10. `Reduce attack surface`
+11. `Risk management`
+12. `Secure behavior`
+13. `Tamper protection`
+
+## JSON STIX Modelling
+
+### Matrix example
+
+```json
+{
+  "type": "x-mitre-matrix",
+  "spec_version": "2.1",
+  "id": "x-mitre-matrix--<UUIDv5>",
+  "created_by_ref": "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5",
+  "created": "<FIRST_COMMIT_TIMESTAMP>",
+  "modified": "<LAST_COMMIT_TIMESTAMP>",
+  "name": "CLOAK",
+  "description": "Concealment Layers for Online Anonymity and Knowledge",
+  "tactic_refs": [
+    "x-mitre-tactic--<UUIDv5>",
+    "x-mitre-tactic--<UUIDv5>"
+  ],
+  "external_references": [
+    {
+      "source_name": "cloak",
+      "external_id": "CLOAK",
+      "url": "https://opsectechniques.com/#matrix"
+    }
+  ],
+  "object_marking_refs": [
+    "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
+    "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
+  ],
+  "x_mitre_domains": [
+    "cloak"
+  ]
+}
+```
+
+### Tactic example
+
+```json
+{
+  "type": "x-mitre-tactic",
+  "spec_version": "2.1",
+  "id": "x-mitre-tactic--<UUIDv5>",
+  "created_by_ref": "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5",
+  "created": "<ENTRY_CREATED_TIMESTAMP>",
+  "modified": "<ENTRY_MODIFIED_TIMESTAMP>",
+  "name": "<TACTIC_NAME>",
+  "description": "<TACTIC_DESCRIPTION>",
+  "x_mitre_shortname": "<lowercase-name-with-hyphens>",
+  "external_references": [
+    {
+      "source_name": "cloak",
+      "external_id": "ta7",
+      "url": "https://opsectechniques.com/#tactic/<ID>"
+    }
+  ],
+  "object_marking_refs": [
+    "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
+    "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
+  ],
+  "x_mitre_domains": [
+    "cloak"
+  ]
+}
+```
+
+### Technique example
+
+```json
+{
+  "type": "attack-pattern",
+  "spec_version": "2.1",
+  "id": "attack-pattern--<UUIDv5>",
+  "created_by_ref": "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5",
+  "created": "<ENTRY_CREATED_TIMESTAMP>",
+  "modified": "<ENTRY_MODIFIED_TIMESTAMP>",
+  "name": "<TECHNIQUE_NAME>",
+  "description": "<TECHNIQUE_DESCRIPTION>",
+  "kill_chain_phases": [
+    {
+      "kill_chain_name": "cloak",
+      "phase_name": "<TACTIC_SHORTNAME>"
+    }
+  ],
+  "external_references": [
+    {
+      "source_name": "cloak",
+      "external_id": "<TECHNIQUE_ID>",
+      "url": "https://opsectechniques.com/#technique/<TECHNIQUE_ID>"
+    },
+    {
+      "source_name": "cloak-category",
+      "external_id": "<SOURCE_TYPE>"
+    }
+  ],
+  "object_marking_refs": [
+    "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
+    "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
+  ],
+  "x_mitre_version": "2.1",
+  "x_mitre_is_subtechnique": false,
+  "x_mitre_domains": [
+    "cloak"
+  ]
+}
+```
+
+### Sub-technique example
+
+```json
+{
+  "type": "attack-pattern",
+  "spec_version": "2.1",
+  "id": "attack-pattern--<UUIDv5>",
+  "created_by_ref": "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5",
+  "created": "<ENTRY_CREATED_TIMESTAMP>",
+  "modified": "<ENTRY_MODIFIED_TIMESTAMP>",
+  "name": "<SUBTECHNIQUE_NAME>",
+  "description": "<SUBTECHNIQUE_DESCRIPTION>",
+  "kill_chain_phases": [
+    {
+      "kill_chain_name": "cloak",
+      "phase_name": "<TACTIC_SHORTNAME>"
+    }
+  ],
+  "external_references": [
+    {
+      "source_name": "cloak",
+      "external_id": "<SUBTECHNIQUE_ID>",
+      "url": "https://opsectechniques.com/#technique/<SUBTECHNIQUE_ID>"
+    },
+    {
+      "source_name": "cloak-category",
+      "external_id": "<SOURCE_TYPE>"
+    }
+  ],
+  "object_marking_refs": [
+    "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
+    "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
+  ],
+  "x_mitre_version": "2.1",
+  "x_mitre_is_subtechnique": true,
+  "x_mitre_domains": [
+    "cloak"
+  ]
+}
+```
+
+### Tool example
+
+```json
+{
+  "type": "tool",
+  "spec_version": "2.1",
+  "id": "tool--<UUIDv5>",
+  "created_by_ref": "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5",
+  "created": "<ENTRY_CREATED_TIMESTAMP>",
+  "modified": "<ENTRY_MODIFIED_TIMESTAMP>",
+  "name": "<PROCEDURE_NAME>",
+  "description": "<PROCEDURE_DESCRIPTION>",
+  "external_references": [
+    {
+      "source_name": "cloak",
+      "external_id": "<TOOL_ID>"
+    },
+    {
+      "source_name": "cloak-category",
+      "external_id": "<SOURCE_TYPE>"
+    }
+  ],
+  "object_marking_refs": [
+    "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
+    "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
+  ],
+  "tool_types": [
+    "unknown"
+  ],
+  "x_mitre_domains": [
+    "cloak"
+  ]
+}
+```
+
+### Relationship examples
+
+```json
+{
+  "type": "relationship",
+  "spec_version": "2.1",
+  "id": "relationship--<UUIDv5>",
+  "created_by_ref": "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5",
+  "created": "<ENTRY_CREATED_TIMESTAMP>",
+  "modified": "<ENTRY_MODIFIED_TIMESTAMP>",
+  "relationship_type": "subtechnique-of",
+  "source_ref": "attack-pattern--<SUBTECHNIQUE_UUIDv5>",
+  "target_ref": "attack-pattern--<TECHNIQUE_UUIDv5>",
+  "description": "<SUBTECHNIQUE_NAME> is a subtechnique of <TECHNIQUE_NAME>",
+  "object_marking_refs": [
+    "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
+    "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
+  ],
+  "external_references": [
+    {
+      "source_name": "cloak",
+      "external_id": "<SUBTECHNIQUE_ID>",
+      "url": "https://opsectechniques.com/#technique/<SUBTECHNIQUE_ID>"
+    },
+    {
+      "source_name": "cloak",
+      "external_id": "<PARENT_TECHNIQUE_ID>",
+      "url": "https://opsectechniques.com/#technique/<PARENT_TECHNIQUE_ID>"
+    }
+  ]
+}
+```
+
+```json
+{
+  "type": "relationship",
+  "spec_version": "2.1",
+  "id": "relationship--<UUIDv5>",
+  "created_by_ref": "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5",
+  "created": "<ENTRY_CREATED_TIMESTAMP>",
+  "modified": "<ENTRY_MODIFIED_TIMESTAMP>",
+  "relationship_type": "uses",
+  "source_ref": "attack-pattern--<TECHNIQUE_UUIDv5>",
+  "target_ref": "tool--<TOOL_UUIDv5>",
+  "description": "<TECHNIQUE_NAME> uses <TOOL_NAME>",
+  "object_marking_refs": [
+    "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
+    "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
+  ],
+  "external_references": [
+    {
+      "source_name": "cloak",
+      "external_id": "<TECHNIQUE_ID>",
+      "url": "https://opsectechniques.com/#technique/<TECHNIQUE_ID>"
+    },
+    {
+      "source_name": "cloak",
+      "external_id": "<TOOL_ID>"
+    }
+  ]
+}
+```
 
 ## Bundle Output
 
-`save_as_bundle(save_dir, external_objects, objects, version, commit_id)`:
+`save_as_bundle()` writes a single STIX bundle with `allow_custom=True`.
 
-- concatenates the support objects and generated CLOAK objects
-- creates a STIX `Bundle` with `allow_custom=True`
-- derives the bundle ID from the last commit hash
-- writes pretty-printed JSON to `outputs/bundle/cloak-bundle-v<version>.json`
+The bundle ID is a deterministic UUIDv5 derived from the last processed commit hash.
+
+Output path:
+
+- `outputs/bundle/cloak-bundle-v<yy.mm.dd>.json`
 
 ## Actual Output Shape
 
 The bundle currently contains:
 
-- one matrix object
-- three fetched support objects
-- generated tactics
-- generated techniques
-- generated sub-techniques
-- generated procedures
+- two fetched support objects
+- one `x-mitre-matrix`
+- generated `x-mitre-tactic` objects
+- generated `attack-pattern` objects for techniques
+- generated `attack-pattern` objects for sub-techniques
+- generated `tool` objects
 - `subtechnique-of` relationships
 - `uses` relationships
-- `x_mitre_domains = ["CLOAK"]` on fetched and generated objects
 
-The current implementation does not generate:
+## Current Limitations
 
+The implementation does not currently provide:
+
+- a CLI
+- configurable input modes
 - a collection object
-- a Navigator-specific object split
-- a configurable input mode
-
-## Known Gaps
-
-- `fetch_repo()` is defined but unused.
-- `REPO_URL` is hard-coded.
-- the support-object URLs are hard-coded.
-- the exporter depends on network access at runtime.
+- separate Navigator and full export bundles
+- procedure URLs in generated external references
+- any additional repository-fetch abstraction beyond `clone_or_update_repo()`

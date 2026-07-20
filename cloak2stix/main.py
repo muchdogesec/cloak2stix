@@ -6,7 +6,6 @@ import uuid
 
 from git import Repo
 from stix2 import AttackPattern, Bundle, Relationship, Tool
-from stix2extensions import Procedure
 
 from cloak2stix.utils import clone_or_update_repo, load_object_from_url
 
@@ -17,11 +16,26 @@ logger = logging.getLogger(__name__)
 
 NAMESPACE = uuid.UUID("31afb25e-8f2c-58ea-9727-587c2e76c665")
 X_MITRE_DOMAINS = ["cloak"]
+TACTIC_ORDER = [
+    "Anonymous browsing",
+    "Anonymous communication",
+    "Anonymous cryptocurrency",
+    "Anonymous hosting",
+    "Anonymous identity",
+    "Anonymous transactions",
+    "Data obfuscation",
+    "Physical security",
+    "Plausible deniability",
+    "Reduce attack surface",
+    "Risk management",
+    "Secure behavior",
+    "Tamper protection",
+]
 OBJECT_MARKING_REFS = [
     "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
     "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665",
 ]
-CREATED_BY_REF = "identity--31afb25e-8f2c-58ea-9727-587c2e76c665"
+CREATED_BY_REF = "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5"
 REPO_URL = "https://github.com/Mickinthemiddle/CLOAK"
 
 from cloak2stix.crawler import Entry, read_commits
@@ -56,8 +70,6 @@ def make_url_from_id(id, type):
             return f"https://opsectechniques.com/#tactic/{id[2:]}"
         case "subtechnique" | "technique":
             return f"https://opsectechniques.com/#technique/{id}"
-        case "procedure":
-            return f"https://opsectechniques.com/#matrix"
 
 def make_procedure(procedure, entry: Entry, technique_obj: AttackPattern):
     external_refs = [
@@ -66,13 +78,15 @@ def make_procedure(procedure, entry: Entry, technique_obj: AttackPattern):
             external_id=entry.id,
         )
     ]
-    more_custom = {}
     if procedure["type"]:
-        more_custom.update(x_cloak_type=procedure["type"])
-    more_custom.update(x_mitre_domains=X_MITRE_DOMAINS)
-
-    procedure_obj = Procedure(
-        id="procedure--" + str(uuid.uuid5(namespace=NAMESPACE, name=entry.id)),
+        external_refs.append(
+            dict(
+                source_name="cloak-category",
+                external_id=procedure["type"],
+            )
+        )
+    procedure_obj = Tool(
+        id="tool--" + str(uuid.uuid5(namespace=NAMESPACE, name=entry.id)),
         name=procedure["name"],
         description=procedure["description"],
         created=entry.created,
@@ -80,7 +94,8 @@ def make_procedure(procedure, entry: Entry, technique_obj: AttackPattern):
         external_references=external_refs,
         object_marking_refs=OBJECT_MARKING_REFS,
         created_by_ref=CREATED_BY_REF,
-        custom_properties=more_custom,
+        tool_types=["unknown"],
+        custom_properties={"x_mitre_domains": X_MITRE_DOMAINS},
     )
     rel = make_relationship(
         source_ref=technique_obj.id,
@@ -167,9 +182,14 @@ def make_technique(
             url=make_url_from_id(entry.id, "technique"),
         )
     ]
-    more_custom = {}
     if technique["type"]:
-        more_custom.update(x_cloak_type=technique["type"])
+        external_refs.append(
+            dict(
+                source_name="cloak-category",
+                external_id=technique["type"],
+            )
+        )
+    more_custom = {}
     more_custom.update(x_mitre_domains=X_MITRE_DOMAINS)
 
     technique_obj = AttackPattern(
@@ -214,7 +234,6 @@ def fetch_external_objects():
     urls = [
         "https://raw.github.com/muchdogesec/stix4doge/main/objects/identity/dogesec.json",
         "https://raw.github.com/muchdogesec/stix4doge/main/objects/marking-definition/cloak2stix.json",
-        "https://raw.github.com/muchdogesec/stix4doge/main/objects/identity/cloak2stix.json",
     ]
     objects = [load_object_from_url(url) for url in urls]
     return objects
@@ -222,13 +241,24 @@ def fetch_external_objects():
 
 def crawl_tactics(full_data: dict, entries):
     objects = []
-    tactic_refs = []
+    tactic_refs_by_name = {}
     for tactic in full_data["tactics"]:
         tactic_obj = make_tactic(tactic, entries)
         objects.append(tactic_obj)
-        tactic_refs.append(tactic_obj["id"])
+        tactic_refs_by_name[tactic_obj["name"]] = tactic_obj["id"]
         more_objects = crawl_techniques(tactic["techniques"], tactic_obj, entries)
         objects.extend(more_objects)
+    missing_tactics = [name for name in TACTIC_ORDER if name not in tactic_refs_by_name]
+    extra_tactics = [
+        name for name in tactic_refs_by_name.keys() if name not in set(TACTIC_ORDER)
+    ]
+    if missing_tactics or extra_tactics:
+        raise ValueError(
+            "Tactic order mismatch. "
+            f"Missing tactics: {missing_tactics}. "
+            f"Unexpected tactics: {extra_tactics}."
+        )
+    tactic_refs = [tactic_refs_by_name[name] for name in TACTIC_ORDER]
     logger.info("created %d objects", len(objects))
     return tactic_refs, objects
 

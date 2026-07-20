@@ -2,7 +2,24 @@
 
 `cloak2stix` is a small exporter that clones the upstream CLOAK repository, reads `concealment-data.json` through git history, and writes a STIX 2.1 bundle.
 
-## How To Run
+## Usage
+
+### Setup
+
+Install the required dependencies using:
+
+```shell
+# clone the latest code
+git clone https://github.com/muchdogesec/cloak2stix
+cd cloak2stix
+# create a venv
+python3 -m venv cloak2stix-venv
+source cloak2stix-venv/bin/activate
+# install requirements
+pip3 install -r requirements.txt
+```
+
+### Run
 
 The current entrypoint is:
 
