@@ -141,9 +141,15 @@ Generated objects use these shared values:
 
 - `spec_version = "2.1"`
 - `created_by_ref = "identity--9779a2db-f98c-5f4b-8d08-8ee04e02dbb5"`
+- `x_mitre_version = "0.1"`
 - `object_marking_refs`
   - `marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487`
   - `marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665`
+- `x_mitre_domains = ["cloak"]`
+
+The fetched support objects are also stamped with:
+
+- `x_mitre_version = "0.1"`
 - `x_mitre_domains = ["cloak"]`
 
 Generated IDs are deterministic UUIDv5 values using the namespace `31afb25e-8f2c-58ea-9727-587c2e76c665`.
@@ -184,7 +190,7 @@ Properties set by `make_technique()`:
 - one CLOAK external reference
 - an optional `cloak-category` external reference when the source object has a `type`
 - one `kill_chain_phases` entry
-- `x_mitre_version = "2.1"`
+- `x_mitre_platforms = ["CLOAK"]`
 - `x_mitre_is_subtechnique`
 - `x_mitre_domains = ["cloak"]`
 
@@ -287,6 +293,7 @@ The current enforced tactic order is:
       "url": "https://opsectechniques.com/#matrix"
     }
   ],
+  "x_mitre_version": "0.1",
   "object_marking_refs": [
     "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
     "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
@@ -317,6 +324,7 @@ The current enforced tactic order is:
       "url": "https://opsectechniques.com/#tactic/<ID>"
     }
   ],
+  "x_mitre_version": "0.1",
   "object_marking_refs": [
     "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
     "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
@@ -360,7 +368,10 @@ The current enforced tactic order is:
     "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
     "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
   ],
-  "x_mitre_version": "2.1",
+  "x_mitre_version": "0.1",
+  "x_mitre_platforms": [
+    "CLOAK"
+  ],
   "x_mitre_is_subtechnique": false,
   "x_mitre_domains": [
     "cloak"
@@ -401,7 +412,10 @@ The current enforced tactic order is:
     "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
     "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
   ],
-  "x_mitre_version": "2.1",
+  "x_mitre_version": "0.1",
+  "x_mitre_platforms": [
+    "CLOAK"
+  ],
   "x_mitre_is_subtechnique": true,
   "x_mitre_domains": [
     "cloak"
@@ -438,6 +452,7 @@ The current enforced tactic order is:
   "tool_types": [
     "unknown"
   ],
+  "x_mitre_version": "0.1",
   "x_mitre_domains": [
     "cloak"
   ]
@@ -462,6 +477,7 @@ The current enforced tactic order is:
     "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
     "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
   ],
+  "x_mitre_version": "0.1",
   "external_references": [
     {
       "source_name": "cloak",
@@ -493,6 +509,7 @@ The current enforced tactic order is:
     "marking-definition--94868c89-83c2-464b-929b-a1a8aa3c8487",
     "marking-definition--31afb25e-8f2c-58ea-9727-587c2e76c665"
   ],
+  "x_mitre_version": "0.1",
   "external_references": [
     {
       "source_name": "cloak",

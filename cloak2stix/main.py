@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 NAMESPACE = uuid.UUID("31afb25e-8f2c-58ea-9727-587c2e76c665")
 X_MITRE_DOMAINS = ["cloak"]
+X_MITRE_VERSION = "0.1"
 TACTIC_ORDER = [
     "Anonymous browsing",
     "Anonymous communication",
@@ -61,6 +62,7 @@ def make_tactic(tactic: dict, entries):
         ],
         object_marking_refs=OBJECT_MARKING_REFS,
         created_by_ref=CREATED_BY_REF,
+        x_mitre_version=X_MITRE_VERSION,
         x_mitre_domains=X_MITRE_DOMAINS,
     )
 
@@ -95,7 +97,10 @@ def make_procedure(procedure, entry: Entry, technique_obj: AttackPattern):
         object_marking_refs=OBJECT_MARKING_REFS,
         created_by_ref=CREATED_BY_REF,
         tool_types=["unknown"],
-        custom_properties={"x_mitre_domains": X_MITRE_DOMAINS},
+        custom_properties={
+            "x_mitre_version": X_MITRE_VERSION,
+            "x_mitre_domains": X_MITRE_DOMAINS,
+        },
     )
     rel = make_relationship(
         source_ref=technique_obj.id,
@@ -157,6 +162,7 @@ def make_relationship(
         object_marking_refs=OBJECT_MARKING_REFS,
         external_references=external_references,
         description=description,
+        custom_properties={"x_mitre_version": X_MITRE_VERSION},
     )
     return relationship
 
@@ -201,8 +207,9 @@ def make_technique(
         created_by_ref=CREATED_BY_REF,
         kill_chain_phases=kill_chain_phases,
         custom_properties={
-            "x_mitre_version": "2.1",
+            "x_mitre_version": X_MITRE_VERSION,
             "x_mitre_is_subtechnique": bool(parent_technique),
+            "x_mitre_platforms": ["CLOAK"],
             **more_custom,
         },
         created=entry.created,
@@ -236,6 +243,9 @@ def fetch_external_objects():
         "https://raw.github.com/muchdogesec/stix4doge/main/objects/marking-definition/cloak2stix.json",
     ]
     objects = [load_object_from_url(url) for url in urls]
+    for obj in objects:
+        obj["x_mitre_version"] = X_MITRE_VERSION
+        obj["x_mitre_domains"] = X_MITRE_DOMAINS
     return objects
 
 
@@ -283,6 +293,7 @@ def make_matrix(tactic_refs, created_time, modified_time):
                 url="https://opsectechniques.com/#matrix",
             )
         ],
+        x_mitre_version=X_MITRE_VERSION,
         x_mitre_domains=X_MITRE_DOMAINS,
     )
 
