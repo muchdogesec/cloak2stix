@@ -317,17 +317,19 @@ def save_as_bundle(save_dir, external_objects, objects, version, commit_id):
 def main():
     output_dir = Path("outputs")
     output_dir.mkdir(parents=True, exist_ok=True)
-    external_objects = fetch_external_objects()
     repo = clone_or_update_repo(output_dir / "cloak", REPO_URL)
     entries, full_data, last_commit_id, first_commit_time, last_commit_time = (
         read_commits(repo)
     )
+    global X_MITRE_VERSION
+    X_MITRE_VERSION = f"{last_commit_time:%y.%m.%d}"
+    external_objects = fetch_external_objects()
     tactic_refs, objects = crawl_tactics(full_data, entries)
     matrix = make_matrix(tactic_refs, first_commit_time, last_commit_time)
     save_as_bundle(
         output_dir / "bundle",
         external_objects,
         [matrix] + objects,
-        f"{last_commit_time:%y.%m.%d}",
+        f"{last_commit_time:%y_%m_%d}",
         last_commit_id,
     )
